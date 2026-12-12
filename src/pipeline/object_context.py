@@ -23,7 +23,7 @@ from typing import Any, Optional, TypedDict
 import numpy as np
 
 from utils.config import YOLO_OBJ_MODEL_PATH
-from utils.skeleton_utils import _get_yolo_class
+from utils.skeleton_utils import load_yolo_accelerated
 
 log = logging.getLogger(__name__)
 
@@ -78,9 +78,13 @@ class ObjectContextResult:
     roi_valid: bool = False
 
 
-def load_object_model(model_path: str = YOLO_OBJ_MODEL_PATH) -> Optional[Any]:
+def load_object_model(
+    model_path: str = YOLO_OBJ_MODEL_PATH,
+    prefer_onnx: bool = True,
+) -> Optional[Any]:
     """
-    Load a COCO YOLO object detector checkpoint from `model_path`.
+    Load a COCO YOLO object detector checkpoint from `model_path` (preferring
+    sibling `.onnx` via ONNX Runtime on CPU when available).
 
     Returns None gracefully with a warning if the checkpoint file is missing
     so callers never attempt unintended network downloads at runtime.
@@ -88,10 +92,12 @@ def load_object_model(model_path: str = YOLO_OBJ_MODEL_PATH) -> Optional[Any]:
     if not Path(model_path).exists():
         log.warning("Stage-2B object detector checkpoint not found: %s (skipping Stage-2B)", model_path)
         return None
-    YOLO = _get_yolo_class()
-    model = YOLO(model_path)
-    log.info("Loaded Stage-2B object context model from: %s", model_path)
-    return model
+    return load_yolo_accelerated(
+        model_path,
+        task="detect",
+        fixed_imgsz=320,
+        prefer_onnx=prefer_onnx,
+    )
 
 
 def _is_valid_joint(kp_raw: np.ndarray, idx: int) -> bool:
@@ -186,9 +192,11 @@ def detect_hand_objects(
     if roi_bgr.size == 0:
         return ObjectContextResult()
 
+    fixed_sz = getattr(obj_model, "_ag_fixed_imgsz", None)
+    eff_imgsz = int(fixed_sz) if fixed_sz is not None else int(imgsz)
     results = obj_model(
         roi_bgr,
-        imgsz=int(imgsz),
+        imgsz=eff_imgsz,
         conf=float(conf),
         classes=RELEVANT_OBJ_IDS,
         verbose=False,

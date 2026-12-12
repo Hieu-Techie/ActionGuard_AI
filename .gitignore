@@ -1,6 +1,5 @@
 data/
 logs/*.csv
-!logs/events.csv
 __pycache__/
 .ipynb_checkpoints/
 
@@ -20,8 +19,12 @@ Thumbs.db
 
 # Local editor settings
 .vscode/
+pyrightconfig.json
 
-# Toy models & scratch & internal planning docs
+# Toy models, ONNX CPU cache & scratch & internal planning docs
 models/toy_action_*.pth
+models/*.onnx
 scratch/
 docs/
+BAO_CAO_TONG_HOP_DU_AN.md
+scripts/fall_annotator_app.py

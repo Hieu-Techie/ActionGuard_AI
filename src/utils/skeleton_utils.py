@@ -82,23 +82,102 @@ def _get_yolo_class():
 # 1. Model loading
 # ════════════════════════════════════════════════════════════════════════════
 
-def load_pose_model(model_path: str = YOLO_POSE_MODEL_PATH):
+def load_yolo_accelerated(
+    model_path: str,
+    *,
+    task: str,
+    fixed_imgsz: int,
+    prefer_onnx: bool = True,
+):
+    """
+    Load an Ultralytics YOLO model, automatically preferring a sibling `.onnx`
+    model on CPU when `onnxruntime` is installed, tuned to physical CPU cores
+    with `CPUExecutionProvider` + `ORT_ENABLE_ALL`.
+    Falls back seamlessly to the PyTorch `.pt` checkpoint on GPU or on any load error.
+    """
+    YOLO = _get_yolo_class()
+    pt_path = Path(model_path)
+    if prefer_onnx:
+        import importlib.util
+        import os
+        import torch
+
+        onnx_path = pt_path.with_suffix(".onnx")
+        if (
+            not torch.cuda.is_available()
+            and importlib.util.find_spec("onnxruntime") is not None
+            and onnx_path.is_file()
+        ):
+            try:
+                import onnxruntime as ort
+
+                ort_model = YOLO(str(onnx_path), task=task)
+                # Trigger lazy predictor/AutoBackend construction on a tiny dummy frame
+                ort_model(
+                    np.zeros((64, 64, 3), dtype=np.uint8),
+                    imgsz=int(fixed_imgsz),
+                    verbose=False,
+                )
+                backend = getattr(getattr(ort_model, "predictor", None), "model", None)
+                is_dyn = bool(getattr(backend, "dynamic", False))
+                if backend is not None and is_dyn:
+                    so = ort.SessionOptions()
+                    so.intra_op_num_threads = max(1, (os.cpu_count() or 4) // 2)
+                    so.inter_op_num_threads = 1
+                    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                    backend.session = ort.InferenceSession(
+                        str(onnx_path),
+                        sess_options=so,
+                        providers=["CPUExecutionProvider"],
+                    )
+                elif not is_dyn:
+                    setattr(ort_model, "_ag_fixed_imgsz", int(fixed_imgsz))
+
+                setattr(ort_model, "_ag_backend", "onnxruntime")
+                log.info(
+                    "Loaded ONNX Runtime %s model (dynamic=%s) from: %s",
+                    task,
+                    is_dyn,
+                    onnx_path,
+                )
+                return ort_model
+            except Exception as exc:
+                log.warning(
+                    "ONNX Runtime %s load failed for %s (%s); falling back to %s",
+                    task,
+                    onnx_path,
+                    exc,
+                    model_path,
+                )
+
+    model = YOLO(model_path)
+    setattr(model, "_ag_backend", "pytorch")
+    log.info("Loaded PyTorch %s model from: %s", task, model_path)
+    return model
+
+
+def load_pose_model(
+    model_path: str = YOLO_POSE_MODEL_PATH,
+    prefer_onnx: bool = True,
+):
     """
     Load (or auto-download) a YOLO-Pose checkpoint.
 
     Parameters
     ----------
-    model_path : path to a `.pt` file; if the file does not exist,
-                 Ultralytics will attempt to auto-download it.
+    model_path  : path to a `.pt` file; if missing, Ultralytics auto-downloads it.
+    prefer_onnx : automatically use sibling `.onnx` via ONNX Runtime on CPU when available.
 
     Returns
     -------
     ultralytics.YOLO instance ready for inference.
     """
-    YOLO = _get_yolo_class()
-    model = YOLO(model_path)
-    log.info("Loaded pose model from: %s", model_path)
-    return model
+    return load_yolo_accelerated(
+        model_path,
+        task="pose",
+        fixed_imgsz=640,
+        prefer_onnx=prefer_onnx,
+    )
 
 
 # ════════════════════════════════════════════════════════════════════════════

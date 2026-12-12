@@ -192,8 +192,10 @@ def detect_and_extract_pose(
         return result
 
     # ── Run YOLO ─────────────────────────────────────────────────────────────
-    if imgsz:
-        yolo_results = model(frame_bgr, imgsz=int(imgsz), verbose=False)
+    fixed_sz = getattr(model, "_ag_fixed_imgsz", None)
+    eff_imgsz = fixed_sz if fixed_sz is not None else imgsz
+    if eff_imgsz:
+        yolo_results = model(frame_bgr, imgsz=int(eff_imgsz), verbose=False)
     else:
         yolo_results = model(frame_bgr, verbose=False)
 

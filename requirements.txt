@@ -6,3 +6,5 @@ streamlit==1.40.1
 pandas==2.2.3
 numpy==1.26.4
 mediapipe==0.10.18
+# Optional CPU acceleration (~2x faster Stage-1 YOLO on CPU):
+# onnxruntime>=1.19.0
