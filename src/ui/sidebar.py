@@ -172,7 +172,12 @@ def render_sidebar(*, is_running: bool, is_red_latched: bool) -> SidebarConfig:
 
         acknowledge_clicked = False
         if is_red_latched:
-            acknowledge_clicked = st.button("🚨 Acknowledge fall alert", use_container_width=True, type="primary")
+            acknowledge_clicked = st.button(
+                "🚨 Acknowledge fall alert",
+                key="ui_ack_sidebar_btn",
+                use_container_width=True,
+                type="primary",
+            )
 
         show_skeleton = st.toggle("Show skeleton", value=True, key="ui_show_skeleton")
 

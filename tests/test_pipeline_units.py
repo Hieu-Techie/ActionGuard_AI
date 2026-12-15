@@ -811,6 +811,7 @@ def run_all_tests() -> None:
     from app import (
         compute_comparison_snapshot,
         create_initial_session_stats,
+        should_trigger_latch_rerun,
         update_session_stats,
     )
     from ui.overlay import annotate_frame
@@ -864,6 +865,10 @@ def run_all_tests() -> None:
     assert last_snap28 is not None and "stgcn" in last_snap28 and "lstm" in last_snap28
     assert isinstance(last_snap28["stgcn"]["prediction"], ActionPrediction)
     assert isinstance(last_snap28["lstm"]["level"], AlertLevel)
+    assert should_trigger_latch_rerun(False, False) is False
+    assert should_trigger_latch_rerun(False, True) is True
+    assert should_trigger_latch_rerun(True, True) is False
+    assert should_trigger_latch_rerun(True, False) is False
     print("[PASS] 28. Live Model Hot-Swap & Comparison Snapshot Isolation passed")
 
     # 29. Session Summary Stats & Overlay Formatting Polish

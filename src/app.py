@@ -145,6 +145,33 @@ def _cleanup_video_capture(remove_temp_file: bool = True) -> None:
         st.session_state["upload_file_sig"] = None
 
 
+def should_trigger_latch_rerun(was_red_latched: bool, is_red_latched: bool) -> bool:
+    """Return True on the exact tick RED becomes latched so the UI renders Acknowledge buttons immediately."""
+    return (not bool(was_red_latched)) and bool(is_red_latched)
+
+
+def _perform_red_acknowledge(alert_sm: AlertStateMachine, cfg: SidebarConfig) -> None:
+    """Unlatch active RED alert state machines and log the operator acknowledgment."""
+    prev_lvl = alert_sm.level
+    alert_sm.acknowledge()
+    for cmp_sm in st.session_state["cmp_alert_sms"].values():
+        if cmp_sm.is_red_latched:
+            cmp_sm.acknowledge()
+    pred_now: ActionPrediction = st.session_state["last_prediction"]
+    log_event(
+        source=cfg.source_label,
+        model=cfg.active_model,
+        prev_level=prev_lvl.name,
+        new_level="RED_UNLATCHED",
+        action_label=pred_now.label,
+        confidence=pred_now.confidence,
+        frame_idx=max(0, int(st.session_state["cap_native_pos"])),
+        video_time_s=float(st.session_state["tick_idx"]) / float(TARGET_FPS),
+        note="Operator acknowledged RED alert (unlatched; awaiting recovery to GREEN)",
+    )
+    st.session_state["session_transitions"] += 1
+
+
 def create_initial_session_stats() -> Dict[str, Any]:
     """Create cumulative per-session alert and runtime statistics."""
     return {
@@ -657,7 +684,7 @@ def _render_status(alert_sm: AlertStateMachine, pred: ActionPrediction) -> None:
     if alert_sm.level == AlertLevel.RED:
         bg, accent, icon, title = "#b91c1c", "#fca5a5", "🚨", "FALL ALERT"
         pill = "LATCHED" if alert_sm.is_red_latched else "RECOVERING"
-        hint = "Click “Acknowledge” in the sidebar" if alert_sm.is_red_latched else "Acknowledged — awaiting GREEN frames"
+        hint = "Click “Acknowledge fall alert” below or in the sidebar" if alert_sm.is_red_latched else "Acknowledged — awaiting GREEN frames"
     elif alert_sm.level == AlertLevel.YELLOW:
         bg, accent, icon, title = "#b45309", "#fcd34d", "⚠️", "WARNING"
         pill = "POSTURE RISK"
@@ -853,24 +880,7 @@ def main() -> None:
         )
 
     if cfg.acknowledge_clicked and alert_sm.is_red_latched:
-        prev_lvl = alert_sm.level
-        alert_sm.acknowledge()
-        for cmp_sm in st.session_state["cmp_alert_sms"].values():
-            if cmp_sm.is_red_latched:
-                cmp_sm.acknowledge()
-        pred_now: ActionPrediction = st.session_state["last_prediction"]
-        log_event(
-            source=cfg.source_label,
-            model=cfg.active_model,
-            prev_level=prev_lvl.name,
-            new_level="RED_UNLATCHED",
-            action_label=pred_now.label,
-            confidence=pred_now.confidence,
-            frame_idx=max(0, int(st.session_state["cap_native_pos"])),
-            video_time_s=float(st.session_state["tick_idx"]) / float(TARGET_FPS),
-            note="Operator acknowledged RED alert (unlatched; awaiting recovery to GREEN)",
-        )
-        st.session_state["session_transitions"] += 1
+        _perform_red_acknowledge(alert_sm, cfg)
 
     if cfg.start_clicked and source_id is not None:
         if st.session_state["stream_finished"] and video_path is not None:
@@ -899,6 +909,15 @@ def main() -> None:
         progress_ph = st.empty()
     with col_info:
         status_ph = st.empty()
+        if alert_sm.is_red_latched:
+            if st.button(
+                "🚨 Acknowledge fall alert",
+                key="ui_ack_main_btn",
+                use_container_width=True,
+                type="primary",
+            ):
+                _perform_red_acknowledge(alert_sm, cfg)
+                st.rerun()
         summary_ph = st.empty()
         st.markdown("**Recent alerts**")
         events_ph = st.empty()
@@ -959,6 +978,7 @@ def main() -> None:
     while st.session_state["is_running"] and source_id is not None:
         ran_loop = True
         before = st.session_state["session_transitions"]
+        was_red_latched = bool(alert_sm.is_red_latched)
         ok = execute_single_pipeline_tick(
             pose_model=pose_model,
             action_models=action_models,
@@ -973,6 +993,8 @@ def main() -> None:
         )
         if not ok:
             break
+        if should_trigger_latch_rerun(was_red_latched, alert_sm.is_red_latched):
+            st.rerun()
 
     if ran_loop:
         st.rerun()  # one final rerun so sidebar buttons reflect the stopped state
